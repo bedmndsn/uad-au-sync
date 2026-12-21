@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "uad-au-sync"
+version = "0.1.0"
+description = "Keep Logic Pro's AudioUnit list clean by disabling UAD demo AUs (move UAD .component bundles out of the AU Components folder)."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "bedmndsn" }]
+keywords = ["uad", "uaudio", "logic", "audio-units", "au", "plugins", "macos"]
+classifiers = [
+  "Environment :: Console",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: MacOS :: MacOS X",
+  "Programming Language :: Python :: 3",
+]
+
+[project.optional-dependencies]
+# Optional drag-and-drop for the GUI. Without it the GUI still works:
+# it auto-checks the Desktop and the drop zone is click-to-choose.
+# The GUI itself is stdlib Tkinter, so universal Intel+ARM packaging
+# only needs a universal2 Python (python.org macOS build) and
+# PyInstaller --target-arch universal2.
+gui = ["tkinterdnd2"]
+
+[project.scripts]
+uad-au-sync = "uad_au_sync.cli:main"
+uad-au-sync-gui = "uad_au_sync.gui:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]

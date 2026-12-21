@@ -1,0 +1,13 @@
+# uad-au-sync blocklist example
+#
+# One entry per line.
+# You can use either:
+#   - Full bundle file name (recommended):
+#       UAD Oxford Limiter.component
+#   - Or base name without prefix/suffix:
+#       Oxford Limiter
+#
+# Put demo-only plugins (or anything you never want in Logic) here.
+#
+UAD Antares Auto-Tune Realtime.component
+UAD Oxford Limiter.component

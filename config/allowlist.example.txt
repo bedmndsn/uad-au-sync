@@ -1,0 +1,6 @@
+# uad-au-sync allowlist example (strict mode)
+#
+# Only the items listed here remain enabled; everything else UAD gets moved out.
+#
+UAD API 2500.component
+UAD Neve 1073.component

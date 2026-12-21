@@ -1,0 +1,155 @@
+# uad-au-sync demo blocklist (base names)
+#
+# Generated from an example UAD demo list.
+# Copy these into ~/.config/uad-au/blocklist.txt (one per line).
+# Base names are format-agnostic (AU/VST/VST3/AAX).
+#
+4K Buss Compressor
+4K Channel Strip
+A-Type Multiband Enhancer
+ADA Flanger
+ADA STD-1 Stereo Tapped Delay
+Ampeg B15N
+Ampeg SVT3Pro
+Ampeg SVTVR
+AMS DMX 15-80 S
+AMS Neve DFC Channel Strip
+AMS RMX16
+AMS RMX16 Expanded
+Antares Auto-Tune Realtime
+API 550A
+API 560
+API Vision Channel Strip
+API Vision Channel Strip Legacy
+Auto-Tune Realtime Access
+Avalon VT-737sp
+Bermuda Triangle
+Brigade Chorus
+bx_digital V2
+bx_digital V2 Mono
+bx_digital V3
+bx_digital V3 mix
+bx_masterdesk
+bx_masterdesk Classic
+bx_refinement
+bx_saturator V2
+bx_subsynth
+C-Suite C-Axe
+Capitol Chambers
+Century Tube Channel Strip
+Chandler Limited Curve Bender
+Chandler Limited Zener Limiter
+Cooper Time Cube
+Dangerous BAX EQ Master
+Dangerous BAX EQ Mix
+dbx 160
+Diezel Herbert
+Diezel VH4
+Dytronics Cyclosonic Panner
+Dytronics Tri-Stereo Chorus
+Eden WT800
+elysia alpha compressor V2
+elysia alpha master
+elysia alpha mix
+elysia mpressor
+Empirical Labs Distressor
+Empirical Labs FATSO Jr
+Empirical Labs FATSO Sr
+EMT 250
+ENGL E646 VS
+ENGL E765 RT
+ENGL Savage 120
+EP-34 Tape Echo
+Eventide H910 Harmonizer
+Fender 55 Tweed Deluxe
+Friedman BE100
+Friedman Buxom Betty
+Friedman DS40
+Fuchs Overdrive Supreme 50
+Fuchs Train II
+Galaxy Tape Echo
+Gallien Krueger 800RB
+Harrison 32C
+Harrison 32C SE
+Helios Type 69
+Hemisphere Mic Collection
+Hitsville EQ
+Hitsville EQ Mastering
+Ibanez Tube Screamer TS808
+Korg SDD-3000
+Lexicon 480L
+Little Labs IBP
+Little Labs VOG
+Maag EQ4
+Maag EQ4 MS
+Manley Massive Passive
+Manley Massive Passive MST
+Manley Reference Mic Preamp
+Manley Variable Mu
+Marshall Bluesbreaker 1962
+Marshall JMP 2203
+Marshall Silver Jubilee 2555
+MDWEQ5-3B
+MDWEQ5-5B
+Millennia NSEQ-2
+Moog Multimode Filter
+Moog Multimode Filter SE
+Moog Multimode Filter XL
+MXR Flanger-Doubler
+Neve 1073
+Neve 1073 Legacy
+Neve 1073SE Legacy
+Neve 1081
+Neve 1081SE
+Neve 1084
+Neve 2254 E
+Neve 2254 E Dual
+Neve 31102
+Neve 31102SE
+Neve 33609 C
+Neve 33609SE
+OTO Biscuit 8-bit Effects
+Oxford Envolution
+Oxford EQ
+Oxford Inflator
+Oxford Limiter
+Oxford SuprEsser DS
+Oxide Tape
+Precision Enhancer kHz
+Precision K-Stereo
+Pultec EQP-1A
+Pultec HLF-3C
+Pultec MEQ-5
+Pure Plate
+Roland CE-1
+Roland Dimension D
+Roland RE-201
+Shadow Hills Class A Mastering Comp
+Shadow Hills Mastering Compressor
+Softube Vocoder
+SPL Transient Designer
+SPL TwinTube
+SPL Vitalizer MK2-T
+SPL Vitalizer MK3-T
+SSL E Channel Strip
+SSL E Channel Strip Legacy
+Studio D Chorus
+Suhr PT100
+Suhr SE100
+Summit Audio TLA-100A
+Teletronix LA-3A
+Tonelux Tilt
+Tonelux Tilt Live
+Trident A-Range
+TS Overdrive
+Tube-Tech CL 1B
+Tube-Tech CL 1B mk II
+Tube-Tech ME 1B
+Tube-Tech PE 1C
+UA 175-B
+UA 176
+UA 610-A
+V76 Preamp
+Valley People Dyna-mite
+Vertigo VSC-2
+Vertigo VSM-3
