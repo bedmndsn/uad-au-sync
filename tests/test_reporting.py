@@ -64,8 +64,10 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("accounts for all 306 planned bundle move(s)", summary)
         self.assertIn("3 unmatched bundle(s) were left alone", summary)
         self.assertIn("252 more like them", summary)
-        self.assertIn("report at /Users/x/Library/Logs/uad-au-sync/report.txt",
-                      summary)
+        # Path renders with the platform separator (backslashes on
+        # Windows), so build the expectation the same way.
+        report = Path("/Users/x/Library/Logs/uad-au-sync/report.txt")
+        self.assertIn(f"report at {report}", summary)
         # At most three example conflict paths, no quarantine wall.
         self.assertEqual(summary.count("UAD Demo"), 3)
         self.assertNotIn("quarantined duplicate:", summary)

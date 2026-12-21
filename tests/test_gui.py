@@ -1,5 +1,6 @@
 """Tests for GUI helper logic. No window is opened and no profile is real."""
 
+import os
 import sys
 import tempfile
 import unittest
@@ -112,7 +113,7 @@ class CliCommandTests(unittest.TestCase):
 
     def test_cli_env_pins_package_parent_first(self):
         env = cli_env({"PYTHONPATH": "/somewhere/else", "PATH": "/usr/bin"})
-        parts = env["PYTHONPATH"].split(":")
+        parts = env["PYTHONPATH"].split(os.pathsep)
         self.assertEqual(parts[0], str(package_parent()))
         self.assertIn("/somewhere/else", parts)
         self.assertEqual(env["PATH"], "/usr/bin")
@@ -134,6 +135,9 @@ class CliCommandTests(unittest.TestCase):
 
         original = gui.subprocess.run
         original_is_root = gui.is_root
+        original_is_windows = gui.IS_WINDOWS
+        original_elevate = gui.windows_elevate_and_wait
+        original_pythonpath = os.environ.get("PYTHONPATH")
         gui.subprocess.run = fake_run
         gui.is_root = lambda: False  # Even when tests run as root.
         try:
@@ -143,8 +147,11 @@ class CliCommandTests(unittest.TestCase):
             pythonpath = captured["kwargs"]["env"]["PYTHONPATH"]
             self.assertTrue(pythonpath.startswith(str(package_parent())))
 
-            # System scope goes through the administrator dialog, and
-            # the PYTHONPATH pin rides inside the shell command.
+            # System scope on macOS goes through the administrator
+            # dialog, and the PYTHONPATH pin rides inside the shell
+            # command. Forced off-Windows so this assertion runs on
+            # every platform, including the Windows CI runner.
+            gui.IS_WINDOWS = False
             run_cli(["restore"], scope="both")
             self.assertEqual(captured["cmd"][:2], ["osascript", "-e"])
             script = captured["cmd"][2]
@@ -152,9 +159,36 @@ class CliCommandTests(unittest.TestCase):
             self.assertIn("PYTHONPATH=", script)
             self.assertIn(str(package_parent()), script)
             self.assertIn("uad_au_sync.cli", script)
+
+            # System scope on Windows elevates through UAC instead:
+            # cmd.exe runs the same pinned CLI with output redirected
+            # to a file, and the pin is exported for the elevated
+            # process to inherit.
+            elevated = {}
+
+            def fake_elevate(executable, parameters):
+                elevated["executable"] = executable
+                elevated["parameters"] = parameters
+                return 0
+
+            gui.IS_WINDOWS = True
+            gui.windows_elevate_and_wait = fake_elevate
+            result = run_cli(["restore"], scope="both")
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(elevated["executable"], "cmd.exe")
+            self.assertIn("uad_au_sync.cli", elevated["parameters"])
+            self.assertTrue(
+                os.environ["PYTHONPATH"].startswith(str(package_parent()))
+            )
         finally:
             gui.subprocess.run = original
             gui.is_root = original_is_root
+            gui.IS_WINDOWS = original_is_windows
+            gui.windows_elevate_and_wait = original_elevate
+            if original_pythonpath is None:
+                os.environ.pop("PYTHONPATH", None)
+            else:
+                os.environ["PYTHONPATH"] = original_pythonpath
 
 
 if __name__ == "__main__":
