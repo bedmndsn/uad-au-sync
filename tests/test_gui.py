@@ -157,7 +157,11 @@ class CliCommandTests(unittest.TestCase):
             script = captured["cmd"][2]
             self.assertIn("with administrator privileges", script)
             self.assertIn("PYTHONPATH=", script)
-            self.assertIn(str(package_parent()), script)
+            # The AppleScript string escapes backslashes, which only
+            # shows up when this runs on the Windows CI runner.
+            self.assertIn(
+                str(package_parent()), script.replace("\\\\", "\\")
+            )
             self.assertIn("uad_au_sync.cli", script)
 
             # System scope on Windows elevates through UAC instead:
