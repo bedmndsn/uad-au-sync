@@ -83,3 +83,25 @@ launch, and users will have to right-click and choose Open. That is
 acceptable for a first release if the release notes say so plainly.
 Proper signing and notarization need an Apple Developer ID, so that is
 a deliberate later step, not a blocker for publishing the source.
+
+## Windows experimental build
+
+Windows support is experimental and untested on real Windows hardware.
+There is no Windows test machine available to the maintainer, so the
+exe is built by GitHub Actions (`.github/workflows/windows-build.yml`)
+on a `windows-latest` runner: the full test suite runs on Windows,
+macOS, and Linux, then PyInstaller builds a windowed onefile exe:
+
+```bat
+python -m PyInstaller --windowed --onefile --paths src ^
+  --name uad-au-sync-gui-windows-experimental uad-au-sync-gui.py
+```
+
+The `--paths src` flag is required for the same reason as the macOS
+build above. The workflow uploads the zipped exe as a build artifact
+on every push, and attaches it to the GitHub release when a `v*` tag
+is pushed. The exe is not code-signed, so SmartScreen warns on first
+launch ("More info", then "Run anyway"); signing needs a Windows code
+signing certificate and is a deliberate later step. Do not remove the
+experimental label until a Windows user has confirmed a real sync and
+restore against a real UAD install and reported back through an issue.

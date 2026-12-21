@@ -8,18 +8,19 @@ from pathlib import Path
 from .sync import (
     DEFAULT_ALLOWLIST,
     DEFAULT_BLOCKLIST,
-    SYSTEM_PLUGIN_DIRS,
-    USER_PLUGIN_DIRS,
     apply_plan,
+    available_formats,
     compare_profile_to_blocklist,
     compute_plan,
     compute_profile_preview,
     format_apply_summary,
-    is_root,
+    is_admin,
     list_bundles,
     parse_profile,
+    plugin_roots,
     read_blocklist,
     restore_all,
+    windows_elevate_and_wait,
     write_apply_report,
 )
 
@@ -45,9 +46,36 @@ def _print_apply_result(result, unmatched: int | None = None) -> int:
     return 1 if result.errors else 0
 
 
-def sudo_reexec_if_needed(argv: list[str]) -> None:
-    if is_root():
+def elevate_reexec_if_needed(argv: list[str]) -> None:
+    """Re-run elevated when system folders will be written.
+
+    macOS re-execs through sudo. Windows (experimental) relaunches
+    through the UAC prompt and exits with the elevated copy's code; if
+    elevation is declined it says plainly to Run as administrator
+    instead of failing silently on the first Program Files move.
+    """
+    if is_admin():
         return
+    if sys.platform.startswith("win"):
+        import subprocess
+
+        if getattr(sys, "frozen", False):
+            params = subprocess.list2cmdline(["--cli", *argv[1:]])
+        else:
+            params = subprocess.list2cmdline(
+                ["-m", "uad_au_sync.cli", *argv[1:]]
+            )
+        code = windows_elevate_and_wait(sys.executable, params)
+        if code is None:
+            _print(
+                "Administrator rights are needed to move plug-ins under "
+                "Program Files, and elevation was declined or could not "
+                "start. Right-click the program and choose "
+                "\"Run as administrator\", then try again. "
+                "Nothing was moved."
+            )
+            raise SystemExit(2)
+        raise SystemExit(code)
     # Re-enter as a module, not as the cli.py file path in argv[0]:
     # running cli.py as a plain script breaks its relative imports.
     # -E preserves PYTHONPATH, so the elevated copy is the same code.
@@ -57,27 +85,39 @@ def sudo_reexec_if_needed(argv: list[str]) -> None:
     )
 
 
-def parse_formats(raw: str) -> set[str]:
+# Original name, kept for compatibility.
+sudo_reexec_if_needed = elevate_reexec_if_needed
+
+
+def parse_formats(raw: str, platform: str | None = None) -> set[str]:
+    platform = sys.platform if platform is None else platform
+    allowed = available_formats(platform)
     s = raw.strip().lower()
     if s in ("all", "*"):
-        return {"au", "vst", "vst3", "aax"}
+        return set(allowed)
 
     parts = [p.strip() for p in s.split(",") if p.strip()]
     out: set[str] = set()
-    for p in parts:
-        if p not in {"au", "vst", "vst3", "aax"}:
-            raise SystemExit(f"Unknown format: {p}")
-        out.add(p)
+    for part in parts:
+        if part == "au" and "au" not in allowed:
+            raise SystemExit(
+                "Audio Units (au) do not exist on Windows; "
+                "use vst, vst3, aax, or all."
+            )
+        if part not in {"au", "vst", "vst3", "aax"}:
+            raise SystemExit(f"Unknown format: {part}")
+        out.add(part)
     return out
 
 
+def default_formats(platform: str | None = None) -> str:
+    """AU is the macOS default (Logic); Windows defaults to all its formats."""
+    platform = sys.platform if platform is None else platform
+    return "all" if platform.startswith("win") else "au"
+
+
 def iter_roots(*, formats: set[str], scope: str) -> list[tuple[str, Path]]:
-    roots: list[tuple[str, Path]] = []
-    if scope in ("system", "both"):
-        roots.extend([(f, SYSTEM_PLUGIN_DIRS[f]) for f in sorted(formats)])
-    if scope in ("user", "both"):
-        roots.extend([(f, USER_PLUGIN_DIRS[f]) for f in sorted(formats)])
-    return roots
+    return plugin_roots(formats, scope)
 
 
 def cmd_print_installed(args: argparse.Namespace) -> int:
@@ -184,7 +224,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
     # Only escalate if we are going to apply changes outside the
     # user's own plug-in folders.
     if not args.dry_run and args.scope != "user":
-        sudo_reexec_if_needed(sys.argv)
+        elevate_reexec_if_needed(sys.argv)
 
     plan = compute_plan(
         mode=args.mode,
@@ -207,7 +247,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
         restart_services=args.restart_services,
     )
     rc = _print_apply_result(result)
-    _print("Done. Reopen Logic Pro and rescan if needed.")
+    _print("Done. Reopen your DAW and rescan if needed.")
     return rc
 
 
@@ -225,6 +265,8 @@ def cmd_profile_sync(args: argparse.Namespace) -> int:
     if not args.yes:
         _print("Refusing to move anything without --yes. Run profile-preview to review first.")
         return 2
+    if args.scope != "user":
+        elevate_reexec_if_needed(sys.argv)
     result = apply_plan(plan=preview.plan, clear_caches=args.clear_caches,
                         restart_services=args.restart_services)
     rc = _print_apply_result(result, unmatched=len(preview.kept_unmatched))
@@ -236,7 +278,7 @@ def cmd_restore(args: argparse.Namespace) -> int:
     formats = parse_formats(args.formats)
 
     if not args.dry_run and args.scope != "user":
-        sudo_reexec_if_needed(sys.argv)
+        elevate_reexec_if_needed(sys.argv)
 
     plan = restore_all(formats=formats, scope=args.scope)
 
@@ -310,8 +352,9 @@ def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
         "--formats",
-        default="au",
-        help="Comma-separated list: au,vst,vst3,aax or 'all' (default: au)",
+        default=default_formats(),
+        help="Comma-separated list: au,vst,vst3,aax or 'all' "
+        "(default: au on macOS, all on Windows; no AU on Windows)",
     )
     common.add_argument(
         "--scope",

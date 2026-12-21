@@ -4,6 +4,10 @@ Keep your DAW's plug-in list clean by disabling the Universal Audio (UAD)
 demo plug-ins you do not own, so hosts like Logic Pro only show the ones
 you are actually authorized for.
 
+macOS is the tested platform. Windows support is **experimental**: it is
+built and unit-tested in CI, but it has not been tested on real Windows
+hardware yet. See the Windows section below before using it there.
+
 Universal Audio installs every UAD plug-in, and the ones you have not
 bought show up as demos in every plug-in menu. This tool moves the demo
 bundles out of the plug-in folders into a sibling folder with
@@ -44,11 +48,11 @@ re-enabled, and what would be left alone, before anything moves. A sync
 only runs after you confirm it, and the restore button moves everything
 back.
 
-Your profile stays on your Mac. The header of the exported file, which
+Your profile stays on your computer. The header of the exported file, which
 contains hardware identifiers, is ignored completely: the parser only
 recognises plug-in authorization lines. The profile is never uploaded,
 logged, copied, or stored anywhere by this tool. It is read from the
-path you choose, in memory, on your Mac only.
+path you choose, in memory, on your computer only.
 
 A few safety rules are built in. Matching tries an exact name first,
 then known aliases, then a prefix match, then a fuzzy match, and ties
@@ -65,6 +69,41 @@ a bit industrial, but it works, and it adds no third-party dependency.
 Drag-and-drop uses the optional `tkinterdnd2` package when it is
 installed; without it, the drop zone is click-to-choose and the Desktop
 auto-check still works.
+
+## Windows (experimental)
+
+Windows support is experimental and untested on real Windows hardware.
+The maintainer has no Windows machine, so the Windows build is produced
+by GitHub Actions on a Windows runner and the logic is covered by unit
+tests using fake plug-in folders. That is not the same as a person
+running it against a real UAD install, so please treat the first run
+carefully: use the preview, check every bundle it plans to move, and
+keep a backup of your plug-in folders. If you try it, please open a
+GitHub issue saying what worked, what did not, your Windows version,
+and which formats you synced. Tester feedback is how this stops being
+experimental.
+
+Download `uad-au-sync-gui-windows-experimental.zip` from the latest
+release, unzip it, and double-click
+`uad-au-sync-gui-windows-experimental.exe`. The exe is not code-signed,
+so Windows SmartScreen will probably warn on first launch: click
+"More info", then "Run anyway". Export your profile the same way as on
+macOS, from UAD Meter & Control Panel, and save it to your Desktop as
+`UADSystemProfile.txt`.
+
+There is no Audio Units on Windows, so the formats are VST2, VST3, and
+AAX, in Universal Audio's documented locations: VST3 under
+`C:\Program Files\Common Files\VST3` (DSP plug-ins in its
+`Universal Audio` subfolder, native UADx alongside), VST2 under
+`C:\Program Files\Steinberg\VstPlugins\Universal Audio`, and AAX
+under `C:\Program Files\Common Files\Avid\Audio\Plug-Ins`.
+Disabled bundles move to a sibling folder with `(Disabled UA)` in its
+name, exactly as on macOS, and Restore moves them back. Moving bundles
+under Program Files needs administrator rights, so Windows shows a User
+Account Control prompt when you sync or restore system folders; if you
+decline it, nothing moves and the tool tells you to right-click and
+choose "Run as administrator". Previewing never needs elevation.
+
 
 ## Install
 
@@ -170,7 +209,9 @@ The test suite uses only the standard library:
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
-See `PACKAGING.md` for the universal Intel and Apple silicon build plan.
+See `PACKAGING.md` for the universal Intel and Apple silicon build plan
+and the Windows experimental build. After changing `sync.py` or `cli.py`,
+regenerate the standalone file with `python3 scripts/build-standalone.py`.
 
 ## License
 

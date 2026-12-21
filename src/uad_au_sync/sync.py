@@ -1,44 +1,203 @@
 from __future__ import annotations
 
 import os
-import pwd
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+
+try:
+    import pwd
+except ImportError:  # Windows has no pwd module.
+    pwd = None  # type: ignore[assignment]
 
 DEFAULT_ALLOWLIST = Path("~/.config/uad-au/allowlist.txt").expanduser()
 DEFAULT_BLOCKLIST = Path("~/.config/uad-au/blocklist.txt").expanduser()
 
-KNOWN_PLUGIN_EXTS = (".component", ".vst", ".vst3", ".aaxplugin")
+KNOWN_PLUGIN_EXTS = (".component", ".vst", ".vst3", ".aaxplugin", ".dll")
 TARGET_BUNDLE_PREFIXES = ("UAD ", "UADx ")
 
-# System + user plugin roots.
-SYSTEM_PLUGIN_DIRS: dict[str, Path] = {
-    "au": Path("/Library/Audio/Plug-Ins/Components"),
-    "vst": Path("/Library/Audio/Plug-Ins/VST"),
-    "vst3": Path("/Library/Audio/Plug-Ins/VST3"),
-    "aax": Path("/Library/Application Support/Avid/Audio/Plug-Ins"),
+# Bundle extensions per format. Windows VST2 plug-ins are plain .dll
+# files and Windows VST3 plug-ins may be a folder or a single file, so
+# listing must consider files as well as bundle directories.
+FORMAT_EXTS: dict[str, tuple[str, ...]] = {
+    "au": (".component",),
+    "vst": (".vst", ".dll"),
+    "vst3": (".vst3",),
+    "aax": (".aaxplugin",),
 }
-USER_PLUGIN_DIRS: dict[str, Path] = {
-    "au": Path("~/Library/Audio/Plug-Ins/Components").expanduser(),
-    "vst": Path("~/Library/Audio/Plug-Ins/VST").expanduser(),
-    "vst3": Path("~/Library/Audio/Plug-Ins/VST3").expanduser(),
-    "aax": Path("~/Library/Application Support/Avid/Audio/Plug-Ins").expanduser(),
-}
-
-# Bundle extension per format.
+# Primary extension per format (kept for compatibility).
 FORMAT_EXT: dict[str, str] = {
     "au": ".component",
-    "vst": ".vst",
+    "vst": ".dll" if sys.platform.startswith("win") else ".vst",
     "vst3": ".vst3",
     "aax": ".aaxplugin",
 }
 
+MACOS_FORMATS = ("au", "vst", "vst3", "aax")
+# There is no Audio Units on Windows.
+WINDOWS_FORMATS = ("vst", "vst3", "aax")
+
+
+def available_formats(platform: str | None = None) -> tuple[str, ...]:
+    platform = sys.platform if platform is None else platform
+    if platform.startswith("win"):
+        return WINDOWS_FORMATS
+    return MACOS_FORMATS
+
+
+def plugin_dirs(
+    platform: str | None = None,
+    scope: str = "system",
+    environ: dict[str, str] | None = None,
+    home: Path | None = None,
+) -> dict[str, Path]:
+    """Plug-in folders for a platform and scope ("system" or "user").
+
+    Platform and environment are injectable so Windows paths can be
+    tested on any host. Windows locations follow Universal Audio's
+    documented defaults: VST3 under Common Files\\VST3 (DSP plug-ins in
+    its "Universal Audio" subfolder, native UADx alongside), VST2 under
+    Steinberg\\VstPlugins\\Universal Audio, AAX under
+    Common Files\\Avid\\Audio\\Plug-Ins. There is no AU on Windows, and
+    the only standard per-user folder is the VST3 user folder under
+    LocalAppData. Windows support is experimental and untested on real
+    Windows hardware.
+    """
+    platform = sys.platform if platform is None else platform
+    env = os.environ if environ is None else environ
+    if platform.startswith("win"):
+        # PureWindowsPath so the paths render correctly in tests on a
+        # non-Windows host; on Windows itself Path is WindowsPath.
+        make = Path if sys.platform.startswith("win") else PureWindowsPath
+        if scope == "system":
+            program_files = make(env.get("ProgramFiles") or r"C:\Program Files")
+            common = program_files / "Common Files"
+            return {
+                "vst": program_files / "Steinberg" / "VstPlugins" / "Universal Audio",
+                "vst3": common / "VST3",
+                "aax": common / "Avid" / "Audio" / "Plug-Ins",
+            }
+        local_app_data = env.get("LOCALAPPDATA")
+        if not local_app_data:
+            return {}
+        return {"vst3": make(local_app_data) / "Programs" / "Common" / "VST3"}
+    if platform == "darwin":
+        if scope == "system":
+            return {
+                "au": Path("/Library/Audio/Plug-Ins/Components"),
+                "vst": Path("/Library/Audio/Plug-Ins/VST"),
+                "vst3": Path("/Library/Audio/Plug-Ins/VST3"),
+                "aax": Path("/Library/Application Support/Avid/Audio/Plug-Ins"),
+            }
+        base = home or Path.home()
+        return {
+            "au": base / "Library/Audio/Plug-Ins/Components",
+            "vst": base / "Library/Audio/Plug-Ins/VST",
+            "vst3": base / "Library/Audio/Plug-Ins/VST3",
+            "aax": base / "Library/Application Support/Avid/Audio/Plug-Ins",
+        }
+    return {}
+
+
+def plugin_roots(
+    formats: set[str],
+    scope: str,
+    platform: str | None = None,
+    environ: dict[str, str] | None = None,
+    home: Path | None = None,
+) -> list[tuple[str, Path]]:
+    """(format, enabled folder) pairs for a scope, skipping formats the
+    platform does not have (for example AU on Windows)."""
+    if scope not in ("system", "user", "both"):
+        raise ValueError(f"Unknown scope: {scope}")
+    roots: list[tuple[str, Path]] = []
+    for one_scope in ("system", "user"):
+        if scope in (one_scope, "both"):
+            dirs = plugin_dirs(platform, one_scope, environ, home)
+            roots.extend((f, dirs[f]) for f in sorted(formats) if f in dirs)
+    return roots
+
+
+# Current-platform roots, kept under their original names.
+SYSTEM_PLUGIN_DIRS: dict[str, Path] = plugin_dirs(scope="system")
+USER_PLUGIN_DIRS: dict[str, Path] = plugin_dirs(scope="user")
+
+
+def is_admin(platform: str | None = None) -> bool:
+    """True when this process can write system plug-in folders.
+
+    macOS: running as root (sudo or the administrator dialog).
+    Windows: the process token is elevated (Run as administrator).
+    """
+    platform = sys.platform if platform is None else platform
+    if platform.startswith("win"):
+        try:
+            import ctypes
+
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())  # type: ignore[attr-defined]
+        except Exception:
+            return False
+    geteuid = getattr(os, "geteuid", None)
+    return bool(geteuid and geteuid() == 0)
+
 
 def is_root() -> bool:
-    return os.geteuid() == 0
+    return is_admin()
+
+
+def windows_elevate_and_wait(executable: str, parameters: str) -> int | None:
+    """Relaunch a command elevated via the Windows UAC prompt and wait.
+
+    Returns the elevated process exit code, or None when elevation was
+    declined or could not start. Windows only; never silently fails --
+    callers must tell the user to Run as administrator on None.
+    """
+    if not sys.platform.startswith("win"):
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class ShellExecuteInfo(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("fMask", wintypes.ULONG),
+            ("hwnd", wintypes.HWND),
+            ("lpVerb", wintypes.LPCWSTR),
+            ("lpFile", wintypes.LPCWSTR),
+            ("lpParameters", wintypes.LPCWSTR),
+            ("lpDirectory", wintypes.LPCWSTR),
+            ("nShow", ctypes.c_int),
+            ("hInstApp", wintypes.HINSTANCE),
+            ("lpIDList", ctypes.c_void_p),
+            ("lpClass", wintypes.LPCWSTR),
+            ("hkeyClass", wintypes.HKEY),
+            ("dwHotKey", wintypes.DWORD),
+            ("hIcon", wintypes.HANDLE),
+            ("hProcess", wintypes.HANDLE),
+        ]
+
+    see_mask_nocloseprocess = 0x00000040
+    info = ShellExecuteInfo()
+    info.cbSize = ctypes.sizeof(info)
+    info.fMask = see_mask_nocloseprocess
+    info.lpVerb = "runas"
+    info.lpFile = executable
+    info.lpParameters = parameters
+    info.nShow = 1  # SW_SHOWNORMAL
+    if not ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(info)):  # type: ignore[attr-defined]
+        return None
+    if not info.hProcess:
+        return None
+    try:
+        ctypes.windll.kernel32.WaitForSingleObject(info.hProcess, 0xFFFFFFFF)  # type: ignore[attr-defined]
+        code = wintypes.DWORD()
+        ctypes.windll.kernel32.GetExitCodeProcess(info.hProcess, ctypes.byref(code))  # type: ignore[attr-defined]
+        return int(code.value)
+    finally:
+        ctypes.windll.kernel32.CloseHandle(info.hProcess)  # type: ignore[attr-defined]
 
 
 def login_username() -> str:
@@ -46,15 +205,24 @@ def login_username() -> str:
 
     If running under sudo, we prefer SUDO_USER.
     """
-
     sudo_user = os.environ.get("SUDO_USER")
     if sudo_user:
         return sudo_user
-    return os.environ.get("USER") or pwd.getpwuid(os.getuid()).pw_name
+    username = os.environ.get("USER") or os.environ.get("USERNAME")
+    if username:
+        return username
+    if pwd is not None and hasattr(os, "getuid"):
+        return pwd.getpwuid(os.getuid()).pw_name
+    return Path.home().name
 
 
 def home_dir_for_user(username: str) -> Path:
-    return Path(pwd.getpwnam(username).pw_dir)
+    if pwd is not None:
+        try:
+            return Path(pwd.getpwnam(username).pw_dir)
+        except KeyError:
+            pass
+    return Path.home()
 
 
 def disabled_dir_for(enabled_dir: Path) -> Path:
@@ -86,6 +254,10 @@ def normalize_key(name: str) -> str:
     # UAD mono VST bundles typically end with "(m)" before the extension.
     # Treat those as the same plugin name for allow/block matching.
     s = re.sub(r"\s*\(m\)\s*$", "", s, flags=re.IGNORECASE)
+    # Windows bundles sometimes carry an architecture suffix, e.g.
+    # "UAD Fairchild 670 (64-bit).dll" or "... x64.vst3".
+    s = re.sub(r"\s*\((?:64-bit|x64|win64)\)\s*$", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"[ _-]+(?:x64|win64|64-bit)\s*$", "", s, flags=re.IGNORECASE)
 
     # Strip common vendor prefixes.
     for prefix in ("uad ", "uadx ", "universal audio "):
@@ -142,33 +314,48 @@ class Bundle:
         return normalize_key(self.name)
 
 
+def _is_target_bundle_name(name: str, exts: tuple[str, ...]) -> bool:
+    lower = name.lower()
+    if not any(lower.endswith(ext) for ext in exts):
+        return False
+    # Only target UA bundles; prefix check is case-insensitive because
+    # Windows bundle naming is less consistent than macOS.
+    return lower.startswith(tuple(p.lower() for p in TARGET_BUNDLE_PREFIXES))
+
+
 def list_bundles(root_dir: Path, *, fmt: str) -> list[Bundle]:
     """Recursively list plugin bundles under root_dir.
 
-    Important: we must *not* descend into bundle directories themselves, otherwise walking becomes slow
-    and can produce duplicate/incorrect matches.
+    Bundles may be directories (macOS .component/.vst3, Windows .vst3
+    and .aaxplugin folders) or plain files (Windows VST2 .dll, some
+    Windows .vst3). We must *not* descend into bundle directories
+    themselves, otherwise walking becomes slow and can produce
+    duplicate/incorrect matches.
     """
-
-    ext = FORMAT_EXT[fmt].lower()
+    exts = FORMAT_EXTS[fmt]
 
     if not root_dir.exists():
         return []
 
     out: list[Bundle] = []
 
-    for dirpath, dirnames, _filenames in os.walk(root_dir, topdown=True):
+    for dirpath, dirnames, filenames in os.walk(root_dir, topdown=True):
         keep: list[str] = []
         for d in dirnames:
-            if d.lower().endswith(ext):
-                # Only target UA bundles by default.
-                if d.startswith(TARGET_BUNDLE_PREFIXES):
+            if d == ".uad-au-sync-conflicts":
+                continue  # quarantined duplicates are never installed bundles
+            if any(d.lower().endswith(ext) for ext in exts):
+                if _is_target_bundle_name(d, exts):
                     p = Path(dirpath) / d
                     out.append(Bundle(format=fmt, root_dir=root_dir, rel_path=p.relative_to(root_dir)))
                 # Always prune bundle dirs regardless of prefix.
             else:
                 keep.append(d)
-        # prune bundle dirs
         dirnames[:] = keep
+        for f in filenames:
+            if _is_target_bundle_name(f, exts):
+                p = Path(dirpath) / f
+                out.append(Bundle(format=fmt, root_dir=root_dir, rel_path=p.relative_to(root_dir)))
 
     return sorted(out, key=lambda b: str(b.rel_path).lower())
 
@@ -217,12 +404,7 @@ def compute_plan(
         block_keys = read_blocklist(blocklist_path)
         allow_keys = set()
 
-    # Choose plugin roots based on scope.
-    roots: list[tuple[str, Path]] = []
-    if scope in ("system", "both"):
-        roots.extend([(f, SYSTEM_PLUGIN_DIRS[f]) for f in sorted(formats)])
-    if scope in ("user", "both"):
-        roots.extend([(f, USER_PLUGIN_DIRS[f]) for f in sorted(formats)])
+    roots = plugin_roots(formats, scope)
 
     to_enable: list[MoveAction] = []
     to_disable: list[MoveAction] = []
@@ -297,20 +479,35 @@ class ApplyResult:
 # Bulk routine outcomes get a counted summary plus a report file, never
 # a wall of paths in the UI. Only actionable errors list individually.
 
-def default_report_path(now=None) -> Path:
+def default_report_path(now=None, platform: str | None = None,
+                        environ: dict[str, str] | None = None,
+                        home: Path | None = None) -> Path:
     """Where the full per-bundle report goes, in the login user's logs.
 
     Resolved through SUDO_USER so a sync elevated for system folders
-    still writes the report where the user can open it.
+    still writes the report where the user can open it. Windows uses
+    LocalAppData, macOS ~/Library/Logs, other platforms XDG state.
     """
     from datetime import datetime
 
     stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
-    try:
-        home = home_dir_for_user(login_username())
-    except Exception:
-        home = Path.home()
-    return home / "Library" / "Logs" / "uad-au-sync" / f"uad-au-sync-report-{stamp}.txt"
+    platform = sys.platform if platform is None else platform
+    env = os.environ if environ is None else environ
+    if home is None:
+        try:
+            home = home_dir_for_user(login_username())
+        except Exception:
+            home = Path.home()
+    name = f"uad-au-sync-report-{stamp}.txt"
+    if platform.startswith("win"):
+        local = env.get("LOCALAPPDATA")
+        base = Path(local) if local else home / "AppData" / "Local"
+        return base / "uad-au-sync" / "logs" / name
+    if platform == "darwin":
+        return home / "Library" / "Logs" / "uad-au-sync" / name
+    state = env.get("XDG_STATE_HOME")
+    base = Path(state) if state else home / ".local" / "state"
+    return base / "uad-au-sync" / name
 
 
 def format_apply_report(result, unmatched: int | None = None) -> str:
@@ -534,13 +731,13 @@ def apply_plan(
     for a in plan.to_disable:
         _run(a, a.dst_root)
 
-    # AU caches/services only matter if we touched AU.
-    if (plan.touches_format("au")) and clear_caches:
+    # AU caches/services only exist on macOS.
+    if sys.platform == "darwin" and plan.touches_format("au") and clear_caches:
         user = login_username()
         user_home = home_dir_for_user(user)
         clear_au_caches(user_home)
 
-    if (plan.touches_format("au")) and restart_services:
+    if sys.platform == "darwin" and plan.touches_format("au") and restart_services:
         restart_au_services()
 
     return result
@@ -552,11 +749,7 @@ def restore_all(*, formats: set[str], scope: str) -> Plan:
     if scope not in ("system", "user", "both"):
         raise ValueError(f"Unknown scope: {scope}")
 
-    roots: list[tuple[str, Path]] = []
-    if scope in ("system", "both"):
-        roots.extend([(f, SYSTEM_PLUGIN_DIRS[f]) for f in sorted(formats)])
-    if scope in ("user", "both"):
-        roots.extend([(f, USER_PLUGIN_DIRS[f]) for f in sorted(formats)])
+    roots = plugin_roots(formats, scope)
 
     to_enable: list[MoveAction] = []
     for fmt, enabled_dir in roots:
@@ -853,11 +1046,7 @@ def compute_profile_preview(
         raise ValueError(f"Unknown scope: {scope}")
 
     if roots is None:
-        roots = []
-        if scope in ("system", "both"):
-            roots.extend([(f, SYSTEM_PLUGIN_DIRS[f]) for f in sorted(formats)])
-        if scope in ("user", "both"):
-            roots.extend([(f, USER_PLUGIN_DIRS[f]) for f in sorted(formats)])
+        roots = plugin_roots(formats, scope)
 
     to_enable: list[MoveAction] = []
     to_disable: list[MoveAction] = []

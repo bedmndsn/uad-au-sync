@@ -5,7 +5,7 @@ UADSystemProfile.txt contains hardware identifiers in its header. This GUI
 ignores that header completely -- the parser only recognises plug-in
 authorization lines -- and the profile is never uploaded, logged, copied,
 or stored anywhere by this tool. It is read from the path you choose, in
-memory, on this Mac only.
+memory, on this computer only.
 
 The GUI is built on Tkinter from the Python standard library, so it adds
 no third-party dependency. That keeps universal Intel+ARM packaging
@@ -27,12 +27,17 @@ from pathlib import Path
 
 from .sync import (
     ProfilePreview,
+    available_formats,
     compute_profile_preview,
+    is_admin,
     is_root,
     parse_profile,
+    windows_elevate_and_wait,
 )
 
-FORMATS = ("au", "vst", "vst3", "aax")
+IS_WINDOWS = sys.platform.startswith("win")
+# No Audio Units on Windows; Windows support is experimental.
+FORMATS = available_formats()
 FORMAT_LABELS = {"au": "AU", "vst": "VST", "vst3": "VST3", "aax": "AAX"}
 SCOPES = ("both", "system", "user")
 SCOPE_LABELS = {
@@ -53,9 +58,16 @@ EXPORT_STEPS = (
 )
 
 PRIVACY_NOTE = (
-    "Your profile stays on this Mac. The header of the file, which "
-    "contains hardware identifiers, is ignored completely, and the "
-    "profile is never uploaded or logged."
+    "Your profile stays on this computer. The header of the file, "
+    "which contains hardware identifiers, is ignored completely, and "
+    "the profile is never uploaded or logged."
+)
+
+WINDOWS_EXPERIMENTAL_NOTE = (
+    "Windows support is experimental and has not been tested on real "
+    "Windows hardware yet. Preview first, keep a backup of your "
+    "plug-in folders, and please report what happens through a GitHub "
+    "issue so it can be fixed."
 )
 
 
@@ -113,6 +125,9 @@ def parse_drop_data(data: str) -> Path | None:
     data = data.strip()
     if not data:
         return None
+    # Windows drag-and-drop may deliver one unbraced path with spaces.
+    if len(data) > 2 and data[1] == ":" and data[2] in "\\/":
+        return Path(data)
     if data.startswith("{"):
         end = data.find("}")
         if end == -1:
@@ -180,18 +195,68 @@ def cli_command(*args: str) -> list[str]:
     return [sys.executable, "-m", "uad_au_sync.cli", *args]
 
 
-def run_cli(args: list[str], *, scope: str) -> subprocess.CompletedProcess:
-    """Run a CLI subcommand, asking macOS for admin rights when needed.
+def windows_elevated_cli_command(args: list[str], output_path: Path) -> tuple[str, str]:
+    """(executable, parameters) for an elevated Windows CLI run.
 
-    Moving bundles in the system plug-in folders needs administrator
-    privileges. A GUI has no terminal for sudo, so system-scope work goes
-    through AppleScript's administrator prompt, which is the standard
-    macOS password dialog. User-scope work runs directly.
+    The elevated copy runs under cmd.exe with output redirected to a
+    file, because a UAC-elevated process cannot pipe its output back
+    to this unelevated GUI. The GUI reads the file after it exits.
+    """
+    import subprocess
+
+    inner = subprocess.list2cmdline(cli_command(*args))
+    command = f'"{inner} > {subprocess.list2cmdline([str(output_path)])} 2>&1"'
+    return "cmd.exe", f"/c {command}"
+
+
+def run_cli(args: list[str], *, scope: str) -> subprocess.CompletedProcess:
+    """Run a CLI subcommand, asking for admin rights when needed.
+
+    Moving bundles in system plug-in folders needs administrator
+    privileges. On macOS that is AppleScript's administrator prompt.
+    On Windows (experimental) it is the UAC prompt, with the elevated
+    copy's output redirected to a temp file this GUI then reads; if
+    elevation is declined the result says to Run as administrator
+    instead of failing silently. User-scope work runs directly.
     """
     cmd = cli_command(*args)
     env = cli_env()
     if scope == "user" or is_root():
         return subprocess.run(cmd, capture_output=True, text=True, env=env)
+    if IS_WINDOWS:
+        import tempfile
+
+        # The elevated process inherits this environment, so the
+        # PYTHONPATH pin must be visible here, not only in env.
+        os.environ["PYTHONPATH"] = env["PYTHONPATH"]
+        with tempfile.NamedTemporaryFile(
+            prefix="uad-au-sync-", suffix=".log", delete=False
+        ) as handle:
+            output_path = Path(handle.name)
+        try:
+            executable, parameters = windows_elevated_cli_command(
+                args, output_path
+            )
+            code = windows_elevate_and_wait(executable, parameters)
+            output = ""
+            if output_path.exists():
+                output = output_path.read_text(errors="replace")
+            if code is None:
+                return subprocess.CompletedProcess(
+                    cmd, 2, stdout=output,
+                    stderr=(
+                        "Administrator rights are needed to move plug-ins "
+                        "under Program Files, and elevation was declined "
+                        "or could not start. Right-click the program and "
+                        "choose \"Run as administrator\", then try again. "
+                        "Nothing was moved."
+                    ),
+                )
+            return subprocess.CompletedProcess(
+                cmd, code, stdout=output, stderr=""
+            )
+        finally:
+            output_path.unlink(missing_ok=True)
     # The administrator shell starts with a clean environment, so the
     # PYTHONPATH pin has to ride inside the shell command itself.
     shell_cmd = "PYTHONPATH={} {}".format(
@@ -224,7 +289,7 @@ class UadSyncGui:
         self.profile_path: Path | None = None
         self.preview: ProfilePreview | None = None
 
-        root.title("UAD Plug-in Sync")
+        root.title("UAD Plug-in Sync (Windows experimental)" if IS_WINDOWS else "UAD Plug-in Sync")
         root.minsize(760, 620)
 
         frame = ttk.Frame(root, padding=16)
@@ -238,6 +303,10 @@ class UadSyncGui:
         ttk.Label(frame, text=PRIVACY_NOTE, wraplength=720).pack(
             anchor="w", pady=(4, 12)
         )
+        if IS_WINDOWS:
+            ttk.Label(
+                frame, text=WINDOWS_EXPERIMENTAL_NOTE, wraplength=720
+            ).pack(anchor="w", pady=(0, 12))
 
         guide = ttk.LabelFrame(frame, text="Step 1: export your profile", padding=10)
         guide.pack(fill="x")
@@ -435,12 +504,19 @@ class UadSyncGui:
         disable = len(self.preview.plan.to_disable)
         enable = len(self.preview.plan.to_enable)
         scope = self.scope_var.get()
-        admin_note = (
-            "\n\nmacOS will ask for your administrator password, because "
-            "system plug-in folders are included."
-            if scope != "user"
-            else ""
-        )
+        if scope == "user":
+            admin_note = ""
+        elif IS_WINDOWS:
+            admin_note = (
+                "\n\nWindows will show a User Account Control prompt, "
+                "because system plug-in folders under Program Files are "
+                "included."
+            )
+        else:
+            admin_note = (
+                "\n\nmacOS will ask for your administrator password, "
+                "because system plug-in folders are included."
+            )
         if not messagebox.askyesno(
             "Confirm sync",
             f"Disable {disable} demo bundle(s) and re-enable {enable} "
@@ -562,8 +638,8 @@ def main(argv: list[str] | None = None) -> int:
         import tkinter as tk
     except ImportError:
         sys.stderr.write(
-            "Tkinter is not available in this Python. Use the python.org "
-            "macOS build, which bundles Tk, or use the uad-au-sync CLI.\n"
+            "Tkinter is not available in this Python. Use a python.org "
+            "build, which bundles Tk, or use the uad-au-sync CLI.\n"
         )
         return 1
 

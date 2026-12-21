@@ -4,17 +4,18 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "uad-au-sync"
-version = "0.1.0"
+version = "1.1.0"
 description = "Keep Logic Pro's AudioUnit list clean by disabling UAD demo AUs (move UAD .component bundles out of the AU Components folder)."
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
 authors = [{ name = "bedmndsn" }]
-keywords = ["uad", "uaudio", "logic", "audio-units", "au", "plugins", "macos"]
+keywords = ["uad", "uaudio", "logic", "audio-units", "au", "plugins", "macos", "windows"]
 classifiers = [
   "Environment :: Console",
   "License :: OSI Approved :: MIT License",
   "Operating System :: MacOS :: MacOS X",
+  "Operating System :: Microsoft :: Windows",
   "Programming Language :: Python :: 3",
 ]
 
